@@ -2,6 +2,9 @@
   "playlist_url_or_id": "",
   "max_moves_per_run": 190,
   "dry_run": true,
+  "remove_deleted": true,
+  "remove_private": false,
+  "check_duplicates": true,
   "unmatched_position": "normal",
   "sort_order": [
     "song",

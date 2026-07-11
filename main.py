@@ -30,6 +30,9 @@ DEFAULT_CONFIG = {
     "playlist_url_or_id": "",
     "max_moves_per_run": 190,
     "dry_run": True,
+    "remove_deleted": True,
+    "remove_private": False,
+    "check_duplicates": True,
     "unmatched_position": "normal",
     "sort_order": ["song", "button", "difficulty", "level"],
 }
@@ -37,7 +40,9 @@ DEFAULT_CONFIG = {
 BUTTON_ORDER = {"4B": 0, "5B": 1, "6B": 2, "8B": 3}
 DIFFICULTY_ORDER = {"NM": 0, "HD": 1, "MX": 2, "SC": 3}
 
-# 제목 안에서 버튼 표기 바로 뒤에 붙은 난이도를 찾음
+# 제목 안에서 "4B NM", "5B HD"처럼 버튼 표기 바로 뒤에 붙은 난이도를 찾는다.
+# 예:
+# Megingjord 4B NM/7 PERFECT PLAY【DJMAX RESPECT V】
 CHART_PATTERN = re.compile(
     r"(?P<button>[4568]B)\s*(?P<difficulty>NM|HD|MX|SC)"
     r"(?:\s*/\s*(?P<level>\d+))?",
@@ -69,7 +74,7 @@ def normalize_text(value: str) -> str:
 
 
 def natural_key(value: str) -> tuple:
-    """대소문자를 무시하고 숫자는 자연 정렬함 ( Song 2 < Song 10 )"""
+    """대소문자를 무시하고 숫자는 자연 정렬한다. Song 2 < Song 10."""
     value = normalize_text(value).casefold()
     parts = re.split(r"(\d+)", value)
     return tuple((0, int(part)) if part.isdigit() else (1, part) for part in parts if part)
@@ -88,7 +93,7 @@ def parse_title(title: str) -> ParsedTitle:
             matched=False,
         )
 
-    # 곡명에 우연히 "4B" 같은 문자열이 들어가도 마지막 유효 패턴을 사용함
+    # 곡명에 우연히 "4B" 같은 문자열이 들어가도 마지막 유효 패턴을 차트 정보로 사용한다.
     match = matches[-1]
     song = normalized[: match.start()].strip()
     song = re.sub(r"[\s\-_|/·•:：]+$", "", song).strip()
@@ -126,7 +131,7 @@ def make_sort_key(item: PlaylistItem, config: dict[str, Any]) -> tuple:
     elif unmatched_position != "normal":
         raise ValueError("unmatched_position은 normal, first, last 중 하나여야 함")
 
-    # 완전히 같은 정렬 키에서는 기존 순서 유지
+    # 완전히 같은 정렬 키에서는 기존 순서를 유지한다.
     key.extend((natural_key(item.title), item.position))
     return tuple(key)
 
@@ -166,7 +171,7 @@ def get_youtube_client():
     if not CLIENT_SECRET_FILE.exists():
         raise FileNotFoundError(
             "client_secret.json이 없음.\n"
-            "README의 '최초 설정'을 따라 OAuth 데스크톱 앱 JSON을 이 폴더에 넣어야 함."
+            "README.md의 '최초 설정'을 따라 OAuth 데스크톱 앱 JSON을 이 폴더에 넣어야 함."
         )
 
     credentials = None
@@ -260,7 +265,7 @@ def calculate_moves(
 ) -> list[tuple[PlaylistItem, int, int]]:
     """
     위에서부터 목표 항목을 찾고, 아래에 있으면 그 위치로 끌어올리는 것과 같은 이동 계획을 만든다.
-    기존의 중간 항목은 자동으로 한 칸씩 밀리므로 따로 수정하지 않는다.
+    기존의 중간 항목은 자동으로 한 칸씩 밀리므로 각각 수정하지 않는다.
     """
     working = list(current_items)
     moves: list[tuple[PlaylistItem, int, int]] = []
@@ -297,6 +302,134 @@ def update_position(youtube, item: PlaylistItem, new_position: int) -> None:
     }
 
     youtube.playlistItems().update(part="snippet", body=body).execute()
+
+
+
+def classify_unavailable(item: PlaylistItem) -> str | None:
+    """
+    YouTube API가 반환하는 삭제/비공개 재생목록 항목을 분류한다.
+    계정/언어/응답 상태에 따라 title 또는 video_id가 비어 있을 수 있으므로
+    둘 다 사용해 보수적으로 판별한다.
+    """
+    title = normalize_text(item.title).casefold()
+
+    deleted_titles = {
+        "deleted video",
+        "[deleted video]",
+        "삭제된 동영상",
+        "삭제된 영상",
+    }
+    private_titles = {
+        "private video",
+        "[private video]",
+        "비공개 동영상",
+        "비공개 영상",
+    }
+
+    if title in deleted_titles:
+        return "deleted"
+
+    if title in private_titles:
+        return "private"
+
+    # 삭제된 항목은 contentDetails.videoId가 비어 오는 경우가 있다.
+    if not item.video_id and not item.title:
+        return "deleted"
+
+    return None
+
+
+def find_duplicate_groups(items: list[PlaylistItem]) -> list[list[PlaylistItem]]:
+    """
+    같은 video_id가 재생목록에 두 번 이상 들어간 경우를 중복으로 본다.
+    제목만 같은 서로 다른 영상은 삭제하지 않고 보고만 한다.
+    """
+    by_video_id: dict[str, list[PlaylistItem]] = {}
+
+    for item in items:
+        if not item.video_id:
+            continue
+        by_video_id.setdefault(item.video_id, []).append(item)
+
+    return [group for group in by_video_id.values() if len(group) > 1]
+
+
+def print_duplicate_report(items: list[PlaylistItem]) -> None:
+    groups = find_duplicate_groups(items)
+    if not groups:
+        print("\n중복 영상 없음.")
+        return
+
+    duplicate_count = sum(len(group) - 1 for group in groups)
+    print(f"\n중복 영상 그룹: {len(groups)}개 / 추가 중복 항목: {duplicate_count}개")
+
+    for group_number, group in enumerate(groups[:20], start=1):
+        print(f"\n[{group_number}] video_id={group[0].video_id}")
+        for item in group:
+            print(f"  - {item.position + 1:>4}번: {item.title}")
+
+    if len(groups) > 20:
+        print(f"\n... 외 {len(groups) - 20}개 그룹")
+
+    print("중복은 자동 삭제하지 않고 보고만 함.")
+
+
+def delete_playlist_item(youtube, item: PlaylistItem) -> None:
+    youtube.playlistItems().delete(id=item.playlist_item_id).execute()
+
+
+def remove_unavailable_items(
+    youtube,
+    items: list[PlaylistItem],
+    config: dict[str, Any],
+) -> tuple[list[PlaylistItem], int]:
+    remove_deleted = bool(config.get("remove_deleted", True))
+    remove_private = bool(config.get("remove_private", False))
+
+    targets: list[tuple[PlaylistItem, str]] = []
+
+    for item in items:
+        kind = classify_unavailable(item)
+
+        if kind == "deleted" and remove_deleted:
+            targets.append((item, kind))
+        elif kind == "private" and remove_private:
+            targets.append((item, kind))
+
+    if not targets:
+        print("\n제거 대상인 삭제/비공개 영상 없음.")
+        return items, 0
+
+    print(f"\n제거 대상: {len(targets)}개")
+    for item, kind in targets:
+        label = "삭제됨" if kind == "deleted" else "비공개"
+        print(f"  - {item.position + 1:>4}번 [{label}] {item.title or '(제목 없음)'}")
+
+    if bool(config.get("dry_run", True)):
+        print("미리보기 모드라 실제 삭제하지 않음.")
+        remaining_ids = {item.playlist_item_id for item, _ in targets}
+        return [item for item in items if item.playlist_item_id not in remaining_ids], 0
+
+    answer = input(
+        f"\n위 {len(targets)}개 항목을 재생목록에서 제거할까요? "
+        "정확히 DELETE 입력: "
+    ).strip()
+
+    if answer != "DELETE":
+        print("삭제를 건너뜀.")
+        return items, 0
+
+    removed_ids: set[str] = set()
+
+    for number, (item, kind) in enumerate(targets, start=1):
+        label = "삭제됨" if kind == "deleted" else "비공개"
+        print(f"[삭제 {number}/{len(targets)}] [{label}] {item.title or '(제목 없음)'}")
+        delete_playlist_item(youtube, item)
+        removed_ids.add(item.playlist_item_id)
+
+    # 삭제 후 position이 변하므로 다음 단계 전에 재조회하는 쪽이 안전하다.
+    print("삭제 완료. 변경된 재생목록을 다시 읽음.")
+    return fetch_playlist_items(youtube, items[0].playlist_id), len(removed_ids)
 
 
 def explain_unmatched(items: list[PlaylistItem]) -> None:
@@ -352,6 +485,19 @@ def main() -> int:
         if not current_items:
             print("재생목록이 비어 있거나 접근할 수 없음.")
             return 1
+
+        current_items, removed_count = remove_unavailable_items(
+            youtube,
+            current_items,
+            config,
+        )
+
+        if not current_items:
+            print("제거 후 재생목록이 비어 있음.")
+            return 0
+
+        if bool(config.get("check_duplicates", True)):
+            print_duplicate_report(current_items)
 
         target_items = sorted(
             current_items,

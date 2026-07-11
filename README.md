@@ -205,3 +205,39 @@ YouTube 재생목록의 정렬 옵션을 `수동`으로 바꿔야 합니다.
 6B MX
 8B SC
 ```
+
+
+
+---
+
+## 삭제된 영상 제거와 중복 검사
+
+기본 설정:
+
+```json
+{
+  "remove_deleted": true,
+  "remove_private": false,
+  "check_duplicates": true
+}
+```
+
+### remove_deleted
+
+`true`면 `Deleted video`, `삭제된 동영상` 등으로 표시되는 재생목록 항목을 제거 대상으로 잡습니다.
+
+미리보기 모드에서는 실제로 삭제하지 않습니다.
+
+실행 모드에서는 삭제 직전에 `DELETE`를 정확히 입력해야 합니다.
+
+### remove_private
+
+`true`면 `Private video`, `비공개 동영상`도 제거합니다.
+
+비공개 영상은 나중에 다시 공개될 수 있으므로 기본값은 `false`입니다.
+
+### check_duplicates
+
+같은 `video_id`가 재생목록에 두 번 이상 들어간 경우를 보고합니다.
+
+중복 영상은 자동 삭제하지 않습니다. 제목만 같은 서로 다른 영상도 삭제하지 않습니다.
