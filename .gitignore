@@ -1,0 +1,6 @@
+client_secret.json
+token.json
+config.json
+backups/
+__pycache__/
+.git/

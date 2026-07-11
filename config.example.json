@@ -1,0 +1,12 @@
+{
+  "playlist_url_or_id": "",
+  "max_moves_per_run": 190,
+  "dry_run": true,
+  "unmatched_position": "normal",
+  "sort_order": [
+    "song",
+    "button",
+    "difficulty",
+    "level"
+  ]
+}
