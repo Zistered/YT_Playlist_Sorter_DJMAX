@@ -171,7 +171,9 @@ def get_youtube_client():
     if not CLIENT_SECRET_FILE.exists():
         raise FileNotFoundError(
             "client_secret.json이 없음.\n"
-            "README.md의 '최초 설정'을 따라 OAuth 데스크톱 앱 JSON을 이 폴더에 넣어야 함."
+            "README.md의 'First-time Google Cloud setup'을 따라 "
+            "OAuth 데스크톱 앱 JSON을 이 폴더에 넣어야 함. "
+            "한국어 설명은 README.ko.md에 있음."
         )
 
     credentials = None
