@@ -20,8 +20,8 @@ English: [README.md](README.md)
 
 - 반드시 본인이 수정 권한을 가진 재생목록이어야 합니다.
 - YouTube에서 해당 재생목록 정렬 방식을 **수동**으로 설정해야 합니다.
-- 프로그램은 처음에 `dry_run: true`로 실행되어 실제로 수정하지 않습니다.
-- `playlistItems.update` 한 번당 quota 50을 사용합니다.
+- 창의 **미리보기**는 순서를 바꾸지 않습니다. **정렬 실행**과 **전체 정렬**만 재생목록을 수정합니다. `--cli`는 `dry_run`을 따릅니다.
+- `playlistItems.list` 1회는 quota 1, `playlistItems.delete`와 `playlistItems.update` 1회는 quota 50입니다.
 - 기본 설정은 한 번 실행할 때 최대 190회 이동합니다.
 - 프로그램이 중간에 중단돼도 다시 실행하면 현재 재생목록을 다시 읽고 남은 정렬만 계산합니다.
 
@@ -75,9 +75,12 @@ python -m pip install -r requirements.txt
 
 ## 4. 첫 미리보기 실행
 
-`run.bat`을 더블클릭합니다.
+`run.bat`을 더블클릭하면 창이 열립니다.
 
-처음 실행하면 브라우저가 열리고 Google 로그인을 요청합니다.
+- **재생목록** 탭: 재생목록을 여러 개 저장하고, 규칙과 정렬 우선순위를 고른 뒤 미리보기나 정렬을 실행합니다.
+- **규칙** 탭: 제목 형식을 칸으로 편집합니다. 기본 규칙 이름은 `DMRV`입니다.
+
+재생목록을 고르고 **미리보기**를 누릅니다. Ctrl 또는 Shift로 여러 개를 고르면 그 목록만 미리보기합니다. 처음 실행하면 브라우저가 열리고 Google 로그인을 요청합니다.
 
 재생목록 URL을 입력하면 다음 파일이 만들어집니다.
 
@@ -89,52 +92,54 @@ backups/날짜_target.csv
 - `current.csv`: 현재 재생목록 순서
 - `target.csv`: 프로그램이 만들 목표 순서
 
-기본값은 미리보기 모드이므로 YouTube 재생목록은 변경되지 않습니다.
+**미리보기**는 YouTube 재생목록을 변경하지 않습니다. 창을 연 뒤 조회·삭제·이동으로 쓴 예상 quota는 버튼 아래에 더해집니다.
 
 ---
 
 ## 5. 실제 정렬 실행
 
-`config.json`을 메모장으로 열고:
+**정렬 실행**은 선택한 재생목록만 바꿉니다. **전체 정렬**은 URL이 있는 저장 목록을 위에서부터 정렬합니다.
 
-```json
-"dry_run": true
+실제 변경 직전에 `YES`를 정확히 입력해야 진행됩니다. 삭제 전에는 `DELETE`를 입력합니다. `--cli`는 `config.json`의 `dry_run`을 따릅니다. `false`면 터미널에서도 실제 정렬입니다.
+
+터미널로 실행하려면:
+
+```bat
+python main.py --cli
 ```
-
-를 다음처럼 바꿉니다.
-
-```json
-"dry_run": false
-```
-
-그 후 `run.bat`을 다시 실행합니다.
-
-실제 변경 직전에 `YES`를 정확히 입력해야 진행됩니다.
 
 ---
 
 ## config.json
 
-첫 실행 시 자동 생성됩니다.
+창에서 저장하거나 `--cli`로 처음 실행하면 만들어집니다. 예시는 `config.example.json`에 있습니다.
+
+예전 파일의 `playlist_url_or_id`와 `sort_order`도 읽습니다. `song`은 `title`과 같습니다.
 
 ```json
 {
-  "playlist_url_or_id": "",
   "max_moves_per_run": 190,
   "dry_run": true,
+  "remove_deleted": true,
+  "remove_private": false,
+  "check_duplicates": true,
   "unmatched_position": "normal",
-  "sort_order": [
-    "song",
-    "button",
-    "difficulty",
-    "level"
-  ]
+  "active_playlist_id": "",
+  "rules": {
+    "DMRV": {
+      "template": "{title} {button:4B|5B|6B|8B} {difficulty:NM|HD|MX|SC}[/{level}] [PERFECT PLAY【DJMAX RESPECT V】]",
+      "sort_order": ["title", "button", "difficulty", "level"]
+    }
+  },
+  "playlists": []
 }
 ```
 
-### playlist_url_or_id
+### playlists
 
-매번 URL을 입력하기 싫으면 여기에 재생목록 URL 또는 ID를 적습니다.
+재생목록마다 `rule`과 `sort_order`를 따로 둡니다. `sort_order`는 그 목록의 비교 순서이고, 규칙의 기본 순서와 달라도 됩니다.
+
+예전 키 `playlist_url_or_id`는 재생목록이 비어 있을 때만 첫 목록으로 옮깁니다. 직접 적을 때는 `playlists`를 씁니다.
 
 ### max_moves_per_run
 
@@ -155,14 +160,35 @@ backups/날짜_target.csv
 기본값:
 
 ```json
-["song", "button", "difficulty", "level"]
+["title", "button", "difficulty", "level"]
 ```
 
 난이도를 버튼 수보다 먼저 정렬하려면:
 
 ```json
-["song", "difficulty", "button", "level"]
+["title", "difficulty", "button", "level"]
 ```
+
+이름은 그 재생목록 규칙에 있는 칸 이름입니다.
+
+---
+
+## 규칙
+
+기본 템플릿:
+
+```text
+{title} {button:4B|5B|6B|8B} {difficulty:NM|HD|MX|SC}[/{level}] [PERFECT PLAY【DJMAX RESPECT V】]
+```
+
+- `{title}`은 차트 표기를 뺀 제목입니다. 제목 칸은 하나뿐입니다.
+- `A|B|C`는 적힌 순서대로 정렬합니다.
+- `{level}`은 `13 < 13.5 < 13+ < 14`로 비교합니다.
+- `{level:1~30|♪1~♪10}`은 한 눈금입니다. `30` 다음이 `♪1`이고, `♪10`은 `♪2`보다 뒤입니다.
+- `[ ]` 안은 없어도 됩니다.
+- 제목 칸이 앞에 있으면 마지막 차트 표기를 사용합니다. 뒤에 두면 차트 표기 뒤를 제목으로 씁니다.
+
+정렬 우선순위는 제목 안의 위치와 별개입니다. 차트 표기가 앞에 있어도 `title`부터 정렬할 수 있습니다. 규칙 탭의 **제목 시험**으로 한 제목이 어떻게 나뉘는지 볼 수 있습니다.
 
 ---
 

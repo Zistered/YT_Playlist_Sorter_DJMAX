@@ -2,9 +2,9 @@
 
 한국어: [README.ko.md](README.ko.md)
 
-Reads an entire playlist and sorts it by:
+The built-in rule is named `DMRV`. It reads an entire playlist and sorts it by:
 
-1. Song title (alphabetical / natural order)
+1. Title (alphabetical / natural order)
 2. Button count: `4B → 5B → 6B → 8B`
 3. Difficulty: `NM → HD → MX → SC`
 4. Level number
@@ -16,7 +16,9 @@ Examples:
 - `End of the Moonlight 5B MX`
 - `Megingjord 4B NM/7 PERFECT PLAY【DJMAX RESPECT V】`
 
-If a title contains more than one match, the last one is treated as the chart info. Text before that match is the song name.
+If a title contains more than one chart token, the last one is used. The text on the `{title}` side of the rule is the title. Levels such as `13`, `13.5`, and `13+` stay distinct: `13 < 13.5 < 13+ < 14`.
+
+Other playlists can use a different rule and a different sort priority. See [Rules](#rules).
 
 ---
 
@@ -24,8 +26,8 @@ If a title contains more than one match, the last one is treated as the chart in
 
 - You must own the playlist, or otherwise have permission to edit it.
 - The playlist sort mode in YouTube must be set to **Manual**.
-- The program starts with `dry_run: true` and does not modify the playlist.
-- Each `playlistItems.update` call costs 50 quota units.
+- **미리보기** does not modify the playlist. **정렬 실행** and **전체 정렬** do. `--cli` follows `dry_run`.
+- `playlistItems.list` costs 1 quota unit. `playlistItems.delete` and `playlistItems.update` cost 50 each.
 - The default limit is 190 moves per run.
 - If a run stops partway through, run it again. It re-reads the playlist and only plans the remaining moves.
 
@@ -77,13 +79,18 @@ python -m pip install -r requirements.txt
 
 ---
 
-## 4. First preview run
+## 4. Open the window
 
 Double-click `run.bat`.
 
-The first run opens a browser and asks you to sign in with Google.
+The window has two tabs:
 
-Enter a playlist URL. The program writes:
+- **재생목록**: save playlists, assign a rule, set sort priority, preview, and run
+- **규칙**: edit a rule as blocks instead of editing the template text
+
+Select a playlist and press **미리보기**. Ctrl or Shift selects several, and preview runs only those. The first run opens a browser and asks you to sign in with Google.
+
+The program writes:
 
 ```text
 backups/date_current.csv
@@ -93,55 +100,61 @@ backups/date_target.csv
 - `current.csv`: the playlist order as it is now
 - `target.csv`: the order the program would produce
 
-The default is preview mode, so the YouTube playlist is not changed.
+**미리보기** does not change the YouTube playlist. The estimated quota used since the window opened is shown under the buttons. The CSV includes the parsed fields (`parsed_title`, `button`, `difficulty`, `level`).
+
+The terminal flow is still available:
+
+```bat
+python main.py --cli
+```
 
 ---
 
 ## 5. Apply the sort
 
-Open `config.json` in a text editor and change:
+**정렬 실행** changes the selected playlists. **전체 정렬** sorts every saved playlist that has a URL, from the top of the list.
 
-```json
-"dry_run": true
-```
+You must type `YES` exactly before any real move is applied. Removing deleted videos requires `DELETE`.
 
-to:
-
-```json
-"dry_run": false
-```
-
-Then run `run.bat` again.
-
-You must type `YES` exactly before any real move is applied.
+`--cli` still reads `dry_run` in `config.json`. `"dry_run": false` applies the sort from the terminal.
 
 ---
 
 ## config.json
 
-Created automatically on the first run. See also `config.example.json`.
+Created when you save from the window, or on the first `--cli` run. See also `config.example.json`.
+
+An older file that only has `playlist_url_or_id` and `sort_order` still loads. `song` in a sort list is treated as `title`.
 
 ```json
 {
-  "playlist_url_or_id": "",
   "max_moves_per_run": 190,
   "dry_run": true,
   "remove_deleted": true,
   "remove_private": false,
   "check_duplicates": true,
   "unmatched_position": "normal",
-  "sort_order": [
-    "song",
-    "button",
-    "difficulty",
-    "level"
-  ]
+  "active_playlist_id": "",
+  "rules": {
+    "DMRV": {
+      "template": "{title} {button:4B|5B|6B|8B} {difficulty:NM|HD|MX|SC}[/{level}] [PERFECT PLAY【DJMAX RESPECT V】]",
+      "sort_order": ["title", "button", "difficulty", "level"]
+    }
+  },
+  "playlists": []
 }
 ```
 
-### playlist_url_or_id
+### playlists
 
-Set a playlist URL or ID here if you do not want to type it every run.
+Each saved playlist has:
+
+- `url`: playlist URL or ID
+- `rule`: name of a rule in `rules`
+- `sort_order`: comparison order for that playlist. This can differ from the rule's default.
+- `unmatched_position`: where to place videos that do not match the rule
+
+`active_playlist_id` is the playlist selected in the window.
 
 ### max_moves_per_run
 
@@ -151,29 +164,29 @@ The default `190` uses up to about 9,500 quota units on position updates.
 
 ### unmatched_position
 
-Where to place videos whose titles do not match the chart pattern.
+Where to place videos whose titles do not match the rule.
 
 - `normal`: sort them by the full title
 - `first`: group unrecognized videos at the front
 - `last`: group unrecognized videos at the end
+
+A playlist value overrides this global fallback.
 
 ### sort_order
 
 Default:
 
 ```json
-["song", "button", "difficulty", "level"]
+["title", "button", "difficulty", "level"]
 ```
 
 To sort by difficulty before button count:
 
 ```json
-["song", "difficulty", "button", "level"]
+["title", "difficulty", "button", "level"]
 ```
 
-Allowed keys are `song`, `button`, `difficulty`, and `level`.
-
-Song titles are compared case-insensitively, with numbers in natural order (`Song 2` before `Song 10`). When two items share the same sort key, their existing order is kept.
+The names are the fields in that playlist's rule. Titles are compared case-insensitively, with numbers in natural order (`Song 2` before `Song 10`). When two items share the same sort key, their existing order is kept.
 
 ### remove_deleted
 
@@ -192,6 +205,34 @@ Private videos can become public again later, so the default is `false`.
 Reports cases where the same `video_id` appears more than once.
 
 Duplicates are not deleted automatically. Different videos that only share a title are not treated as duplicates.
+
+---
+
+## Rules
+
+A rule is a picture of the title. Blocks become a template string, which is what `config.json` stores.
+
+| Block | Meaning |
+| --- | --- |
+| `{title}` | Free text. The chart token is not part of the title. Only one title block is allowed. |
+| `{button:4B\|5B\|6B\|8B}` | One of these values, sorted in the written order. |
+| `{level}` | Numeric level: `13 < 13.5 < 13+ < 14`. |
+| `{level:1~30\|♪1~♪10}` | One scale in two tiers. `30` comes before `♪1`, and `♪2` comes before `♪10`. |
+| `{level:♪\|♪♪\|♪♪♪}` | Symbol list, in the written order. |
+| `{level:count(♪)}` | More copies of the symbol sort later. |
+| `[...]` | Optional text or field. |
+
+Spaces in the template match any amount of whitespace. A chart token inside the title does not steal the match: with `{title}` first, the last valid token is used.
+
+Chart-first titles put the title block at the end:
+
+```text
+{button:4B|5B|6B|8B} {difficulty:NM|HD|MX|SC}[/{level}] {title}
+```
+
+`4B NM / End of the Moonlight` then keeps `End of the Moonlight` as the title. Sort priority is separate, so this can still sort by `title` first.
+
+The **규칙** tab edits these blocks directly. **문자열로 편집** is there for a template the block editor does not show. **제목 시험** shows how one title is split. Unknown JSON keys on a rule or playlist are kept.
 
 ---
 
@@ -228,7 +269,7 @@ To switch accounts, delete `token.json` in the program folder and run again.
 
 ### Unrecognized titles
 
-Check the run log and the `matched` column in the CSV files. The title needs a pattern like:
+Check the run log and the `matched` column in the CSV files. For the default DMRV rule, the title needs a pattern like:
 
 ```text
 4B NM
